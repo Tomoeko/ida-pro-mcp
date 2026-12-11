@@ -161,6 +161,11 @@ The server closes its sessions when the client closes standard input. HTTP remai
 the default transport. Add `--ext adv` to expose advanced tools such as
 decompilation; this is the stdio equivalent of HTTP's `?ext=adv`.
 
+For large binaries, `idalib_open(..., run_auto_analysis=False)` avoids waiting for
+whole-database analysis. Decompilation prepares the selected function's known
+chunks when its stack analysis is missing or queued for reanalysis; other
+functions remain queued.
+
 Use `--isolated-contexts` to enable strict per-transport isolation:
 
 ```sh

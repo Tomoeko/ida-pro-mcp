@@ -1054,12 +1054,25 @@ def decompile_checked(addr: int):
 
 def decompile_function_safe(ea: int) -> Optional[str]:
     """Safely decompile a function, returning None on failure (uses cache)"""
+    import ida_auto
     import ida_lines
     import ida_kernwin
 
     try:
         if not ida_hexrays.init_hexrays_plugin():
             return None
+        function = ida_funcs.get_func(ea)
+        if function is not None and (
+            not (function.flags & ida_funcs.FUNC_SP_READY)
+            or function.flags & ida_funcs.FUNC_REANALYZE
+        ):
+            # Unwind tables can define functions before IDA analyzes their
+            # instructions. Hex-Rays otherwise caches misleading JUMPOUT stubs.
+            # Prepare only this function's chunks, not the entire auto queue.
+            for start, end in list(idautils.Chunks(function.start_ea)):
+                if not ida_auto.plan_and_wait(start, end):
+                    return None
+            ida_hexrays.mark_cfunc_dirty(function.start_ea)
         cfunc = ida_hexrays.decompile(ea)
         if not cfunc:
             return None
