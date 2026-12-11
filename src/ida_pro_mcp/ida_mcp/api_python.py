@@ -28,6 +28,22 @@ from .utils import parse_address, get_function
 # ============================================================================
 
 
+class _ExecutionNamespace(dict):
+    """Normal module scope, with user binding order for fallback results."""
+
+    def __init__(self, initial: dict):
+        super().__init__(initial)
+        self.assigned: dict[str, None] = {}
+
+    def __setitem__(self, name: str, value: object) -> None:
+        super().__setitem__(name, value)
+        self.assigned[name] = None
+
+    def __delitem__(self, name: str) -> None:
+        super().__delitem__(name)
+        self.assigned.pop(name, None)
+
+
 @tool
 @ext("exp")
 @idasync
@@ -53,7 +69,7 @@ def py_eval(
             except Exception:
                 return None
 
-        exec_globals = {
+        exec_globals = _ExecutionNamespace({
             "__builtins__": __builtins__,
             "idaapi": idaapi,
             "idc": idc,
@@ -108,23 +124,22 @@ def py_eval(
             "ida_enum": lazy_import("ida_enum"),
             "parse_address": parse_address,
             "get_function": get_function,
-        }
+        })
 
         result_value = None
-        exec_locals = {}
+        exec_locals = exec_globals.assigned
 
         # Parse code with AST to properly handle execution
         try:
             tree = ast.parse(code)
         except SyntaxError:
             # If parsing fails, fall back to direct exec
-            exec(code, exec_globals, exec_locals)
-            exec_globals.update(exec_locals)
-            if "result" in exec_locals:
-                result_value = str(exec_locals["result"])
+            exec(code, exec_globals)
+            if "result" in exec_globals:
+                result_value = str(exec_globals["result"])
             elif exec_locals:
                 last_key = list(exec_locals.keys())[-1]
-                result_value = str(exec_locals[last_key])
+                result_value = str(exec_globals[last_key])
         else:
             if not tree.body:
                 # Empty code
@@ -140,9 +155,7 @@ def py_eval(
                     exec(
                         compile(exec_tree, "<string>", "exec"),
                         exec_globals,
-                        exec_locals,
                     )
-                    exec_globals.update(exec_locals)
                 # Eval only the last expression
                 eval_tree = ast.Expression(body=tree.body[-1].value)
                 result_value = str(
@@ -150,15 +163,14 @@ def py_eval(
                 )
             else:
                 # All statements (no trailing expression)
-                exec(code, exec_globals, exec_locals)
-                exec_globals.update(exec_locals)
+                exec(code, exec_globals)
                 # Return 'result' variable if explicitly set
-                if "result" in exec_locals:
-                    result_value = str(exec_locals["result"])
+                if "result" in exec_globals:
+                    result_value = str(exec_globals["result"])
                 # Return last assigned variable
                 elif exec_locals:
                     last_key = list(exec_locals.keys())[-1]
-                    result_value = str(exec_locals[last_key])
+                    result_value = str(exec_globals[last_key])
 
         # Collect output
         stdout_text = stdout_capture.getvalue()

@@ -55,3 +55,25 @@ def test_py_eval_exception_goes_to_stderr():
     assert result["result"] == ""
     assert result["stdout"] == ""
     assert "RuntimeError: boom" in result["stderr"]
+
+
+@test()
+def test_py_eval_module_scope_imports_functions_and_comprehensions():
+    """Imports and assigned names are visible to nested code in the same request."""
+    result = py_eval("import math\nbase = 3\n"
+                     "class Example:\n    size = math.ceil(2.5)\n"
+                     "def values():\n    return [math.sqrt(n) for n in range(base)]\n"
+                     "answer = (Example.size, values())\nanswer")
+    assert result["stderr"] == "", result["stderr"]
+    assert result["result"] == "(3, [0.0, 1.0, 1.4142135623730951])"
+
+
+@test()
+def test_py_eval_module_scope_preserves_assignment_results():
+    """Fallback results contain user bindings rather than injected IDA modules."""
+    assert py_eval("pass")["result"] == ""
+    assert py_eval("value = 1\nother = 2\nvalue = 3")["result"] == "2"
+    assert py_eval("idaapi = 17")["result"] == "17"
+    assert py_eval("result = 9\nother = 2")["result"] == "9"
+    assert py_eval("first = 1\nsecond = 2\ndel second")["result"] == "1"
+    assert py_eval("global result\nresult = 44")["result"] == "44"
