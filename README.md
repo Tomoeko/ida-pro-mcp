@@ -148,6 +148,19 @@ _Note_: The `idalib` feature was contributed by [Willi Ballenthin](https://githu
 
 ## Headless idalib Session Model
 
+For clients that manage a local MCP child process, the headless server also supports
+stdio without a separately running IDA window or HTTP server:
+
+```sh
+idalib-mcp --transport stdio
+```
+
+Tools are discoverable before opening a database. Use `idalib_open` to load one.
+Database and plugin messages go to stderr, leaving stdout for MCP responses.
+The server closes its sessions when the client closes standard input. HTTP remains
+the default transport. Add `--ext adv` to expose advanced tools such as
+decompilation; this is the stdio equivalent of HTTP's `?ext=adv`.
+
 Use `--isolated-contexts` to enable strict per-transport isolation:
 
 ```sh

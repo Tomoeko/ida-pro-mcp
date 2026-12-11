@@ -1,10 +1,11 @@
 import argparse
+import contextlib
 import json
 import logging
 import signal
 import sys
 from pathlib import Path
-from typing import Annotated, Optional
+from typing import Annotated, BinaryIO, Optional
 
 # idapro must go first to initialize idalib
 import idapro
@@ -391,6 +392,17 @@ def main():
         "--port", type=int, default=8745, help="Port to listen on, default: 8745"
     )
     parser.add_argument(
+        "--transport",
+        choices=["http", "stdio"],
+        default="http",
+        help="Use HTTP (default) or client-managed standard input/output.",
+    )
+    parser.add_argument(
+        "--ext",
+        default="",
+        help="Comma-separated extension groups for stdio, such as adv. HTTP uses ?ext=.",
+    )
+    parser.add_argument(
         "--isolated-contexts",
         action="store_true",
         help=(
@@ -409,6 +421,17 @@ def main():
     )
     args = parser.parse_args()
 
+    if args.transport == "stdio":
+        # IDA plugins and tools may print while opening or analyzing a database.
+        # Reserve the original stdout for MCP and route those messages to stderr.
+        protocol_stdout = sys.stdout.buffer
+        with contextlib.redirect_stdout(sys.stderr):
+            _run(args, protocol_stdout=protocol_stdout)
+    else:
+        _run(args)
+
+
+def _run(args: argparse.Namespace, *, protocol_stdout: BinaryIO | None = None):
     if args.verbose:
         log_level = logging.DEBUG
         idapro.enable_console_messages(True)
@@ -470,7 +493,18 @@ def main():
     # NOTE: npx -y @modelcontextprotocol/inspector for debugging
     # TODO: with background=True the main thread does not fake any
     # work from @idasync, so we deadlock.
-    MCP_SERVER.serve(host=args.host, port=args.port, background=False)
+    if args.transport == "stdio":
+        # Unlike HTTP, stdio has one main-thread transport context and no URL
+        # query from which the request handler can select extension groups.
+        MCP_SERVER._enabled_extensions.data = {
+            group.strip() for group in args.ext.split(",") if group.strip()
+        }
+        try:
+            MCP_SERVER.stdio(stdout=protocol_stdout)
+        finally:
+            session_manager.close_all_sessions()
+    else:
+        MCP_SERVER.serve(host=args.host, port=args.port, background=False)
 
 
 if __name__ == "__main__":
