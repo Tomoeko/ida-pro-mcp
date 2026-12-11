@@ -1,5 +1,7 @@
 """Tests for api_analysis API functions."""
 
+import re
+
 from ..framework import (
     test,
     skip_test,
@@ -142,7 +144,8 @@ def test_disasm_main_contains_expected_calls():
     assert asm["name"] == "main"
     assert asm["start_ea"] == CRACKME_MAIN
     assert "check_pw" in asm["lines"]
-    assert "_puts" in asm["lines"]
+    # IDA 9.5 names ELF import thunks .puts; older loaders use _puts.
+    assert re.search(r"(?m)^1270\s+call\s+[._]puts\b", asm["lines"])
     assert result["instruction_count"] > 0
 
 

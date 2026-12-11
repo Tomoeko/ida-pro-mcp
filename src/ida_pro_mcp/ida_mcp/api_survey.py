@@ -336,7 +336,7 @@ def _build_call_graph_summary(func_eas: list[int]) -> dict:
 def survey_binary(
     detail_level: Annotated[str, "Detail level: 'standard' or 'minimal'"] = "standard",
 ) -> dict:
-    """Get a compact overview of the binary in one call. Returns file metadata,
+    """Summarize the binary: file metadata,
     segment layout, entry points, statistics, top 15 strings and functions ranked
     by xref count (functions include classification: thunk/wrapper/leaf/dispatcher/
     complex), imports by category, and call graph summary. Use this as your FIRST
