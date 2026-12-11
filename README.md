@@ -166,6 +166,17 @@ whole-database analysis. Decompilation prepares the selected function's known
 chunks when its stack analysis is missing or queued for reanalysis; other
 functions remain queued.
 
+Headless database switches discard the previous database's string-search cache.
+Use `idalib_save` to checkpoint analysis before restarting the client. Health
+reports expose `auto_analysis_ready`; caller and cross-reference results can be
+incomplete while the database's analysis queue is still pending.
+
+Large downloadable tool results use a FIFO cache capped at 16 MiB of compact
+UTF-8 JSON and 100 entries. The cache does not retain the original result objects.
+Results exceeding that budget are returned in full without an unavailable
+download link. This cap covers retained output payloads, not IDA's database or
+Hex-Rays working memory.
+
 Use `--isolated-contexts` to enable strict per-transport isolation:
 
 ```sh

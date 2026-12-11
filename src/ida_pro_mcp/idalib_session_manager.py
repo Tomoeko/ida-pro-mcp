@@ -281,6 +281,11 @@ class IDASessionManager:
             idapro.close_database()
             self._active_session_id = None
 
+        # Python API modules survive database switches in this process. Their
+        # string list must not answer queries against the previous database.
+        from ida_pro_mcp.ida_mcp.api_core import invalidate_strings_cache
+
+        invalidate_strings_cache()
         if idapro.open_database(input_path, run_auto_analysis=run_auto_analysis):
             raise RuntimeError(f"Failed to open database: {input_path}")
 

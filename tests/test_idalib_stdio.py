@@ -13,7 +13,7 @@ import threading
 import unittest
 
 
-def write_unwind_fixture(path: Path) -> None:
+def write_unwind_fixture(path: Path, marker: bytes = b"IDA_MCP_FIRST_DATABASE") -> None:
     """Write a small PE64 whose unwind record defines an unanalyzed function."""
     data = bytearray(1024)
     data[:2] = b"MZ"
@@ -44,6 +44,7 @@ def write_unwind_fixture(path: Path) -> None:
     struct.pack_into("<III", data, 512 + 0x100, 0x1000, 0x1000 + len(code), 0x1130)
     struct.pack_into("<III", data, 512 + 0x10C, 0x1040, 0x1040 + len(code), 0x1130)
     data[512 + 0x130:512 + 0x138] = bytes.fromhex("01 01 01 00 01 30 00 00")
+    data[512 + 0x180:512 + 0x180 + len(marker) + 1] = marker + b"\0"
     path.write_bytes(data)
 
 
@@ -54,7 +55,10 @@ class IdalibStdioTests(unittest.TestCase):
     def test_decompilation_prepares_a_function_in_a_cold_database(self):
         self._exercise_roundtrip(run_auto_analysis=False)
 
-    def _exercise_roundtrip(self, *, run_auto_analysis):
+    def test_string_search_follows_database_switches(self):
+        self._exercise_roundtrip(run_auto_analysis=False, switch_databases=True)
+
+    def _exercise_roundtrip(self, *, run_auto_analysis, switch_databases=False):
         with tempfile.TemporaryDirectory(prefix="ida stdio ") as directory:
             directory = Path(directory)
             self.assertEqual(directory.parent.resolve(), Path(tempfile.gettempdir()).resolve())
@@ -138,10 +142,35 @@ class IdalibStdioTests(unittest.TestCase):
                         self.assertTrue(stack_ready(address))
                         self.assertFalse(stack_ready("0x140001040"), "Unrelated function was analyzed")
                         self.assertEqual(call("decompile", {"addr": address})["code"], code["code"])
+                    if switch_databases:
+                        def strings():
+                            result = call("find_regex", {"pattern": "IDA_MCP_.*_DATABASE"})
+                            return [match["string"] for match in result["matches"]]
+
+                        self.assertEqual(strings(), ["IDA_MCP_FIRST_DATABASE"])
+                        second_fixture = directory / "second-fixture.exe"
+                        write_unwind_fixture(second_fixture, b"IDA_MCP_SECOND_DATABASE")
+                        second = call("idalib_open", {"input_path": str(second_fixture), "run_auto_analysis": False})
+                        self.assertTrue(second.get("success"), second)
+                        self.assertEqual(strings(), ["IDA_MCP_SECOND_DATABASE"])
+                        switched = call("idalib_switch", {"session_id": opened["session"]["session_id"]})
+                        self.assertTrue(switched.get("success"), switched)
+                        self.assertEqual(strings(), ["IDA_MCP_FIRST_DATABASE"])
+                        closed = call("idalib_close", {"session_id": second["session"]["session_id"]})
+                        self.assertTrue(closed.get("success"), closed)
                     renamed = call("rename", {"batch": {"func": [{"addr": address, "name": "stdio_probe_main"}]}})
                     self.assertTrue(renamed["func"][0]["ok"], renamed)
                     found = call("lookup_funcs", {"queries": ["stdio_probe_main"]})
                     self.assertEqual(found[0]["fn"]["addr"], address)
+                    saved = call("idalib_save", {})
+                    self.assertTrue(saved.get("ok"), saved)
+                    self.assertTrue(Path(saved["path"]).is_file())
+                    closed = call("idalib_close", {"session_id": opened["session"]["session_id"]})
+                    self.assertTrue(closed.get("success"), closed)
+                    reopened = call("idalib_open", {"input_path": str(fixture), "run_auto_analysis": False})
+                    self.assertTrue(reopened.get("success"), reopened)
+                    persisted = call("lookup_funcs", {"queries": ["stdio_probe_main"]})
+                    self.assertEqual(persisted[0]["fn"]["addr"], address)
                     restored = call("rename", {"batch": {"func": [{"addr": address, "name": function["name"]}]}})
                     self.assertTrue(restored["func"][0]["ok"], restored)
                     self.assertEqual(call("lookup_funcs", {"queries": [function["name"]]})[0]["fn"]["addr"], address)

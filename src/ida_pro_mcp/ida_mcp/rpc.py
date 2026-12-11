@@ -1,5 +1,6 @@
 import json
 import os
+import threading
 from typing import Any, Optional
 from .zeromcp import McpRpcRegistry, McpServer, McpToolError, McpHttpRequestHandler
 
@@ -13,7 +14,11 @@ MCP_SERVER = McpServer("ida-pro-mcp", extensions=MCP_EXTENSIONS)
 
 OUTPUT_LIMIT_MAX_CHARS = 50000
 OUTPUT_CACHE_MAX_SIZE = 100
-_output_cache: dict[str, Any] = {}
+OUTPUT_CACHE_MAX_BYTES = 16 * 1024 * 1024
+# Retain compact serialized payloads rather than entire Python object graphs.
+_output_cache: dict[str, bytes] = {}
+_output_cache_bytes = 0
+_output_cache_lock = threading.Lock()
 _download_base_url: str = os.environ.get("IDA_MCP_URL", "http://127.0.0.1:13337")
 
 
@@ -91,14 +96,31 @@ def _add_download_info(result: Any, output_id: str, total_chars: int) -> Any:
 
 
 def get_cached_output(output_id: str) -> Optional[Any]:
-    return _output_cache.get(output_id)
+    with _output_cache_lock:
+        payload = _output_cache.get(output_id)
+    return json.loads(payload) if payload is not None else None
 
 
-def _cache_output(output_id: str, data: Any) -> None:
-    if len(_output_cache) >= OUTPUT_CACHE_MAX_SIZE:
-        oldest_key = next(iter(_output_cache))
-        del _output_cache[oldest_key]
-    _output_cache[output_id] = data
+def _cache_output(output_id: str, serialized: str) -> bool:
+    global _output_cache_bytes
+    if len(serialized) > OUTPUT_CACHE_MAX_BYTES or OUTPUT_CACHE_MAX_SIZE <= 0:
+        return False
+    payload = serialized.encode("utf-8")
+    if len(payload) > OUTPUT_CACHE_MAX_BYTES:
+        return False
+    with _output_cache_lock:
+        previous = _output_cache.pop(output_id, None)
+        if previous is not None:
+            _output_cache_bytes -= len(previous)
+        while _output_cache and (
+            len(_output_cache) >= OUTPUT_CACHE_MAX_SIZE
+            or _output_cache_bytes + len(payload) > OUTPUT_CACHE_MAX_BYTES
+        ):
+            oldest_key = next(iter(_output_cache))
+            _output_cache_bytes -= len(_output_cache.pop(oldest_key))
+        _output_cache[output_id] = payload
+        _output_cache_bytes += len(payload)
+    return True
 
 
 def _install_tools_call_patch() -> None:
@@ -121,7 +143,10 @@ def _install_tools_call_patch() -> None:
             return response
 
         output_id = _generate_output_id()
-        _cache_output(output_id, structured)
+        if not _cache_output(output_id, serialized):
+            # Preserve the complete response when it cannot be retained. Do
+            # not advertise a download URL for an entry that does not exist.
+            return response
 
         preview = _truncate_value(structured)
         preview = _add_download_info(preview, output_id, len(serialized))
