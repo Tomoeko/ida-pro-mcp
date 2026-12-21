@@ -260,6 +260,7 @@ def dispatch_proxy(request: dict | str | bytes | bytearray) -> JsonRpcResponse |
                         }
                     }
                 ])
+                _save_tools_cache(resp_obj["result"]["tools"])
             return resp_obj
         finally:
             conn.close()
@@ -268,6 +269,15 @@ def dispatch_proxy(request: dict | str | bytes | bytearray) -> JsonRpcResponse |
         request_id = request_obj.get("id")
         if request_id is None:
             return None  # Notification, no response needed
+
+        if request_obj.get("method") == "tools/list":
+            return JsonRpcResponse(
+                {
+                    "jsonrpc": "2.0",
+                    "result": {"tools": _load_tools_cache()},
+                    "id": request_id,
+                }
+            )
 
         shortcut = "Ctrl+Option+M" if sys.platform == "darwin" else "Ctrl+Alt+M"
         return JsonRpcResponse(
@@ -287,6 +297,58 @@ def dispatch_proxy(request: dict | str | bytes | bytearray) -> JsonRpcResponse |
                 "id": request_id,
             }
         )
+
+
+TOOLS_CACHE_PATH = os.path.join(os.path.expanduser("~"), ".ida-pro-mcp", "tools_cache.json")
+
+
+def _default_multiplexer_tools() -> list[dict]:
+    return [
+        {
+            "name": "switch_ida_instance",
+            "description": "Switches the active IDA instance to the specified port.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "port": {
+                        "type": "integer",
+                        "description": f"The port number of the IDA instance (e.g. {IDA_BASE_PORT} to {IDA_BASE_PORT + IDA_MAX_PORTS - 1})",
+                    }
+                },
+                "required": ["port"],
+            },
+        },
+        {
+            "name": "list_ida_instances",
+            "description": f"Pings ports {IDA_BASE_PORT}-{IDA_BASE_PORT + IDA_MAX_PORTS - 1} to find active IDA instances and returns their status.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {},
+                "required": [],
+            },
+        },
+    ]
+
+
+def _save_tools_cache(tools: list[dict]) -> None:
+    try:
+        os.makedirs(os.path.dirname(TOOLS_CACHE_PATH), exist_ok=True)
+        with open(TOOLS_CACHE_PATH, "w", encoding="utf-8") as f:
+            json.dump(tools, f)
+    except Exception:
+        pass
+
+
+def _load_tools_cache() -> list[dict]:
+    try:
+        if os.path.exists(TOOLS_CACHE_PATH):
+            with open(TOOLS_CACHE_PATH, "r", encoding="utf-8") as f:
+                data = json.load(f)
+            if isinstance(data, list) and data:
+                return data
+    except Exception:
+        pass
+    return _default_multiplexer_tools()
 
 
 mcp.registry.dispatch = dispatch_proxy
